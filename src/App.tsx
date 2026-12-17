@@ -1,8 +1,11 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { RedocStandalone } from 'redoc';
-import yaml from 'js-yaml';
-import mermaid from 'mermaid';
+import React, { lazy, Suspense, useState, useMemo, useEffect } from 'react';
+import { CORE_SCHEMA, binaryTag, load, mergeTag, omapTag, pairsTag, setTag, timestampTag } from 'js-yaml';
 import './App.css';
+
+const RedocStandalone = lazy(async () => ({ default: (await import('redoc')).RedocStandalone }));
+
+// Keep the YAML tags supported by js-yaml 4's default schema.
+const yamlSchema = CORE_SCHEMA.withTags(mergeTag, timestampTag, binaryTag, omapTag, pairsTag, setTag);
 
 const useQuery = () => {
   const { search } = window.location;
@@ -13,14 +16,14 @@ let mermaidDiagramId = 0;
 
 function renderMermaidInRedoc() {
   // Redoc内のmermaidコードブロックをSVGに変換
-  const codeBlocks = document.querySelectorAll('pre[data-language="mermaid"], code.language-mermaid');
+  const codeBlocks = document.querySelectorAll('pre[data-language="mermaid"], code[data-language="mermaid"], code.language-mermaid');
   codeBlocks.forEach(async (block) => {
     const parent = block.matches('pre') ? block : block.parentElement;
     if (!parent || parent.getAttribute('data-mermaid-rendered')) return;
     parent.setAttribute('data-mermaid-rendered', 'pending');
     const chart = block.textContent || '';
     try {
-      // mermaid.renderはPromiseを返す（v10以降）
+      const { default: mermaid } = await import('mermaid');
       const { svg } = await mermaid.render(`redoc-mermaid-${mermaidDiagramId++}`, chart);
       const wrapper = document.createElement('div');
       wrapper.innerHTML = svg;
@@ -56,7 +59,7 @@ function App() {
           if (readerEvent?.target?.result) {
             let result = readerEvent.target.result.toString();
             if (!isJson(result)) {
-              result = JSON.stringify(yaml.load(result));
+              result = JSON.stringify(load(result, { schema: yamlSchema }));
             }
             setFile(result);
           }
@@ -76,35 +79,30 @@ function App() {
     return () => observer.disconnect();
   }, [file, url]);
 
-  if (url && /https:\/\/.*\.[json|y?ml]/.test(url)) {
-    return (
-      <RedocStandalone
-        specUrl={url}
-        options={{
-          disableTelemetry: true,
-        }}
-      />
-    );
-  }
+  const specUrl = url && /https:\/\/.*\.[json|y?ml]/.test(url) ? url : undefined;
 
   return (
     <div>
-      <div className="app">
-        <div className="parent">
-          <div className="file-upload">
-            <h3> {selectedName || 'Click box to upload'}</h3>
-            <input type="file" onChange={handleChange} />
+      {!specUrl && (
+        <>
+          <div className="app">
+            <div className="parent">
+              <div className="file-upload">
+                <h3> {selectedName || 'Click box to upload'}</h3>
+                <input type="file" onChange={handleChange} />
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-      <br />
-      {file !== '' && (
-        <RedocStandalone
-          spec={JSON.parse(file)}
-          options={{
-            disableTelemetry: true,
-          }}
-        />
+          <br />
+        </>
+      )}
+      {(specUrl || file) && (
+        <Suspense fallback={<p role="status">Loading API documentation…</p>}>
+          <RedocStandalone
+            {...(specUrl ? { specUrl } : { spec: JSON.parse(file) })}
+            options={{ disableTelemetry: true }}
+          />
+        </Suspense>
       )}
     </div>
   );
